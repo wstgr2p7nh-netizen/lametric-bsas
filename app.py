@@ -54,20 +54,12 @@ def _img_a_data_uri(frames_img: list[Image.Image], mime: str, duration_ms: int =
     return f"data:{mime};base64,{b64}"
 
 
-def icon_reloj_b64() -> str:
-    f1 = Image.new("RGBA", (8, 8), (0, 0, 0, 0))
-    d1 = ImageDraw.Draw(f1)
-    d1.ellipse([1, 1, 6, 6], outline=(255, 220, 70, 255))
-    d1.line([(4, 4), (4, 2)], fill=(255, 255, 255, 255))
-    d1.line([(4, 4), (6, 4)], fill=(255, 90, 90, 255))
-
-    f2 = Image.new("RGBA", (8, 8), (0, 0, 0, 0))
-    d2 = ImageDraw.Draw(f2)
-    d2.ellipse([1, 1, 6, 6], outline=(255, 220, 70, 255))
-    d2.line([(4, 4), (5, 2)], fill=(255, 255, 255, 255))
-    d2.line([(4, 4), (6, 5)], fill=(255, 90, 90, 255))
-
-    return _img_a_data_uri([f1, f2], "image/gif", duration_ms=500)
+def _formatear_dias_faltantes(dias: int) -> str:
+    if dias <= 0:
+        return "(HOY)"
+    if dias == 1:
+        return "(1 DIA)"
+    return f"({dias} DIAS)"
 
 
 def icon_calendario_dia_b64(dia_numero: int) -> str:
@@ -121,6 +113,15 @@ def icon_clima_animado_b64(categoria: str) -> str:
     return _img_a_data_uri(frames, "image/gif", duration_ms=350)
 
 
+def icon_termometro_b64() -> str:
+    img = Image.new("RGBA", (8, 8), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rectangle([3, 1, 4, 5], outline=(220, 225, 240, 255))
+    d.ellipse([2, 4, 5, 7], fill=(240, 80, 70, 255))
+    d.line([(3, 3), (3, 6)], fill=(240, 80, 70, 255))
+    return _img_a_data_uri([img], "image/png")
+
+
 def icon_feriado_b64() -> str:
     f1 = Image.new("RGBA", (8, 8), (0, 0, 0, 0))
     d1 = ImageDraw.Draw(f1)
@@ -158,12 +159,12 @@ def _etiqueta_clima_es(categoria: str) -> str:
     }.get(categoria, "DESPEJADO")
 
 
-def obtener_clima_buenos_aires() -> dict:
+def obtener_clima_buenos_aires(hoy: date) -> dict:
     url = (
         "https://api.open-meteo.com/v1/forecast"
         "?latitude=-34.6037&longitude=-58.3816"
         "&current=temperature_2m,weather_code"
-        "&daily=weather_code"
+        "&daily=weather_code,temperature_2m_max,temperature_2m_min"
         "&timezone=America/Argentina/Buenos_Aires"
     )
     resp = requests.get(url, timeout=10)
@@ -175,21 +176,33 @@ def obtener_clima_buenos_aires() -> dict:
     cat_actual = _categoria_wmo(code_actual)
     estado_actual = _etiqueta_clima_es(cat_actual)
 
-    prox_lluvia_texto = "SIN LLUVIA"
-    fechas = data.get("daily", {}).get("time", [])
-    codigos = data.get("daily", {}).get("weather_code", [])
+    daily = data.get("daily", {})
+    fechas = daily.get("time", [])
+    codigos = daily.get("weather_code", [])
+    maximos = daily.get("temperature_2m_max", [])
+    minimos = daily.get("temperature_2m_min", [])
 
+    extremos_hoy = ""
+    if maximos and minimos:
+        t_min = round(minimos[0])
+        t_max = round(maximos[0])
+        extremos_hoy = f"MIN {t_min}° MAX {t_max}°"
+
+    prox_lluvia_texto = "SIN LLUVIA"
     for f_str, c_dia in zip(fechas, codigos):
         if int(c_dia) in CODIGOS_LLUVIA_TORMENTA:
             dt_dia = date.fromisoformat(f_str)
+            dias_faltan = (dt_dia - hoy).days
             dia_corto = DIAS_CORTO_ES[dt_dia.weekday()]
-            prox_lluvia_texto = f"LLUVIA: {dia_corto} {dt_dia.day}"
+            detalle = _formatear_dias_faltantes(dias_faltan)
+            prox_lluvia_texto = f"LLUVIA: {dia_corto} {dt_dia.day} {detalle}"
             break
 
     return {
         "temp": temp,
         "estado_actual": estado_actual,
         "categoria_actual": cat_actual,
+        "extremos_hoy": extremos_hoy,
         "prox_lluvia_texto": prox_lluvia_texto,
     }
 
@@ -199,12 +212,7 @@ def obtener_proximo_feriado(hoy: date) -> str:
         dias = (f_date - hoy).days
         if dias >= 0:
             mes_corto = MESES_CORTO_ES[f_date.month]
-            if dias == 0:
-                detalle = "(HOY)"
-            elif dias == 1:
-                detalle = "(1 DIA)"
-            else:
-                detalle = f"({dias} DIAS)"
+            detalle = _formatear_dias_faltantes(dias)
             return f"{f_date.day:02d} {mes_corto} {nombre} {detalle}"
     return "SIN FERIADOS"
 
@@ -214,18 +222,38 @@ def obtener_proximo_feriado(hoy: date) -> str:
 def endpoint_lametric():
     ahora = datetime.now(TZ_BA)
     hoy = ahora.date()
-    clima = obtener_clima_buenos_aires()
+    clima = obtener_clima_buenos_aires(hoy)
     feriado_txt = obtener_proximo_feriado(hoy)
 
-    return jsonify({
-        "frames": [
-            {"text": ahora.strftime("%H:%M"), "icon": icon_reloj_b64()},
-            {"text": f"{DIAS_ES[hoy.weekday()]} {hoy.day}", "icon": icon_calendario_dia_b64(hoy.day)},
-            {"text": f"{clima['temp']}° {clima['estado_actual']}", "icon": icon_clima_animado_b64(clima["categoria_actual"])},
-            {"text": clima["prox_lluvia_texto"], "icon": icon_clima_animado_b64("lluvia")},
-            {"text": feriado_txt, "icon": icon_feriado_b64()},
-        ]
-    })
+    frames = [
+        {
+            "text": f"{DIAS_ES[hoy.weekday()]} {hoy.day}",
+            "icon": icon_calendario_dia_b64(hoy.day),
+        },
+        {
+            "text": f"{clima['temp']}° {clima['estado_actual']}",
+            "icon": icon_clima_animado_b64(clima["categoria_actual"]),
+        },
+    ]
+
+    if clima["extremos_hoy"]:
+        frames.append({
+            "text": clima["extremos_hoy"],
+            "icon": icon_termometro_b64(),
+        })
+
+    frames.extend([
+        {
+            "text": clima["prox_lluvia_texto"],
+            "icon": icon_clima_animado_b64("lluvia"),
+        },
+        {
+            "text": feriado_txt,
+            "icon": icon_feriado_b64(),
+        },
+    ])
+
+    return jsonify({"frames": frames})
 
 
 if __name__ == "__main__":
