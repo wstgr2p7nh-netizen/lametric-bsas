@@ -34,6 +34,7 @@ MESES_CORTO_ES = {
 
 CODIGOS_LLUVIA_TORMENTA = {51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99}
 CODIGOS_NUBLADO = {1, 2, 3, 45, 48}
+UMBRAL_PROB_LLUVIA = 30  # Solo muestra el frame si >= 30%
 
 
 def _img_a_data_uri(frames_img: list[Image.Image], mime: str, duration_ms: int = 350) -> str:
@@ -164,7 +165,7 @@ def obtener_clima_buenos_aires(hoy: date) -> dict:
         "https://api.open-meteo.com/v1/forecast"
         "?latitude=-34.6037&longitude=-58.3816"
         "&current=temperature_2m,weather_code"
-        "&daily=weather_code,temperature_2m_max,temperature_2m_min"
+        "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"
         "&timezone=America/Argentina/Buenos_Aires"
     )
     resp = requests.get(url, timeout=10)
@@ -181,12 +182,19 @@ def obtener_clima_buenos_aires(hoy: date) -> dict:
     codigos = daily.get("weather_code", [])
     maximos = daily.get("temperature_2m_max", [])
     minimos = daily.get("temperature_2m_min", [])
+    probs_lluvia = daily.get("precipitation_probability_max", [])
 
     extremos_hoy = ""
     if maximos and minimos:
         t_min = round(minimos[0])
         t_max = round(maximos[0])
         extremos_hoy = f"MIN {t_min}° MAX {t_max}°"
+
+    prob_lluvia_hoy_texto = ""
+    if probs_lluvia and probs_lluvia[0] is not None:
+        prob_hoy = round(float(probs_lluvia[0]))
+        if prob_hoy >= UMBRAL_PROB_LLUVIA:
+            prob_lluvia_hoy_texto = f"PROB LLUVIA {prob_hoy}%"
 
     prox_lluvia_texto = "SIN LLUVIA"
     for f_str, c_dia in zip(fechas, codigos):
@@ -203,6 +211,7 @@ def obtener_clima_buenos_aires(hoy: date) -> dict:
         "estado_actual": estado_actual,
         "categoria_actual": cat_actual,
         "extremos_hoy": extremos_hoy,
+        "prob_lluvia_hoy_texto": prob_lluvia_hoy_texto,
         "prox_lluvia_texto": prox_lluvia_texto,
     }
 
@@ -240,6 +249,12 @@ def endpoint_lametric():
         frames.append({
             "text": clima["extremos_hoy"],
             "icon": icon_termometro_b64(),
+        })
+
+    if clima["prob_lluvia_hoy_texto"]:
+        frames.append({
+            "text": clima["prob_lluvia_hoy_texto"],
+            "icon": icon_clima_animado_b64("lluvia"),
         })
 
     frames.extend([
